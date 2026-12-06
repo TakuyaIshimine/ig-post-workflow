@@ -4,5 +4,5 @@ window.APP_CONFIG = {
   // GAS の Webアプリ URL（https://script.google.com/macros/s/……/exec）
   gasUrl: "",
   // Google Cloud で作成した OAuth クライアントID（……apps.googleusercontent.com）
-  googleClientId: ""
+  googleClientId: "554719328351-ksfaiagvsm56eljs90i3hibuouaui8if.apps.googleusercontent.com"
 };
