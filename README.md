@@ -25,6 +25,8 @@ Instagram投稿を「企画 → 構成 → キャプション → ハッシュ�
 
 ## PCの中継を起動する（生成に必要）
 
+> かんたんセットアップ：リポジトリ直下の `setup-pc.cmd` をダブルクリックすると、Node.js・Claude Code・Antigravity CLI のインストール確認、ログイン、中継の起動までを順に案内します。
+
 初回のみ：
 
 1. [Node.js](https://nodejs.org/)（18以降）をインストール
