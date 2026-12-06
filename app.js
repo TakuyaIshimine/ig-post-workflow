@@ -27,6 +27,7 @@ const CHIPS=["もっと短く","具体例を増やして","語り口をやわら
 const SAMPLE={theme:"朝5分でできる自己肯定感の上げ方",account:"@kokoro_lab／心理学",target:"仕事で自信をなくしがちな20代後半の会社員",format:"carousel",slides:"8",tone:TONES[0],notes:"断定的な表現は避ける。独自タグ #ココロラボ を入れる"};
 const GAS_RE=/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 const CID_RE=/^[\w-]+\.apps\.googleusercontent\.com$/;
+const BRIDGE_RE=/^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/;
 
 /* ===================== 小道具 ===================== */
 const $=s=>document.querySelector(s);
@@ -38,7 +39,7 @@ const LS={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return 
 const clone=o=>JSON.parse(JSON.stringify(o));
 
 /* ===================== 接続設定 ===================== */
-function conf(){const c=window.APP_CONFIG||{},l=LS.get("igp-config")||{};return{gasUrl:String(l.gasUrl||c.gasUrl||"").trim(),clientId:String(l.clientId||c.googleClientId||"").trim()}}
+function conf(){const c=window.APP_CONFIG||{},l=LS.get("igp-config")||{};const b=String(l.bridgeUrl||c.bridgeUrl||"http://127.0.0.1:8787").trim().replace(/\/$/,"");return{gasUrl:String(l.gasUrl||c.gasUrl||"").trim(),clientId:String(l.clientId||c.googleClientId||"").trim(),bridgeUrl:BRIDGE_RE.test(b)?b:"http://127.0.0.1:8787"}}
 const CONF=conf();
 const configured=GAS_RE.test(CONF.gasUrl)&&CID_RE.test(CONF.clientId);
 
@@ -68,6 +69,20 @@ async function api(action,payload,opt){
  if(!idToken||!me||me.exp*1000<now()+60000)await needLogin("ログインの有効期限が切れました。もう一度ログインしてください。");
  try{return await call(action,payload,opt)}
  catch(e){if(e&&e.code==="auth"){await needLogin(e.message);return call(action,payload,opt)}throw e}}
+
+
+/* ===================== PCの中継（Claude Code）呼び出し ===================== */
+let bridgeOk=null;
+function setBridge(ok){bridgeOk=ok;const e=$("#bridge-st");e.textContent=ok?"PCのClaude Code 接続中":"PCのClaude Code 未接続";e.className="st "+(ok?"ok":"warn")}
+async function checkBridge(){try{const r=await fetch(CONF.bridgeUrl+"/health",{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(3000)});const j=await r.json();setBridge(!!(j&&j.ok))}catch(e){setBridge(false)}return bridgeOk}
+async function bridge(input,signal){
+ let res;
+ try{res=await fetch(CONF.bridgeUrl+"/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({input}),signal,credentials:"omit",cache:"no-store"})}
+ catch(e){if(e&&e.name==="AbortError")throw e;setBridge(false);throw{code:"bridge",message:"PCの中継に接続できません。PCで start-bridge.cmd を起動してから、もう一度お試しください。"}}
+ let j=null;try{j=await res.json()}catch(e){}
+ setBridge(true);
+ if(!j||!j.ok)throw (j&&j.error)||{code:"bridge",message:"中継から不正な応答が返りました。"};
+ return j.data}
 
 /* ===================== 状態 ===================== */
 let loaded=false,dirty=false,busy=null,ctrl=null,timer=null;
@@ -116,7 +131,7 @@ async function generate(i,feedback){
  const prevStatus=ph.status;busy=i;ctrl=new AbortController();ph.status="generating";const t0=now();renderPhases();renderSteps();
  timer=setInterval(()=>{const el=document.getElementById("el-"+f.key);if(el)el.textContent=Math.round((now()-t0)/1000)},1000);
  document.getElementById("ph-"+f.key)?.scrollIntoView({behavior:"smooth",block:"start"});
- try{const r=await api("generate",{input,maxTokens:f.key==="hashtags"?800:3000},{signal:ctrl.signal});
+ try{const r=await bridge(input,ctrl.signal);
   const text=String(r&&r.text||"").trim();if(!text)throw{code:"empty",message:"空の応答が返りました。もう一度お試しください。"};
   ph.text=text;pushVersion(ph,text,feedback?"差し戻し":(ph.versions.length?"作り直し":"生成"),feedback);ph.status="review";markStaleFrom(i+1);fb[f.key]="";
   if(r.truncated)toast("出力が長すぎて途中で切れました。差し戻しで「短く」と指示してください。");
@@ -147,7 +162,7 @@ function phaseHTML(f,i){const ph=P(i),s=statusOf(i),a=activeIdx(),isA=i===a,last
  else{
   if(s==="stale")h+=`<div class="banner warn stale-b"><span>前のフェーズか条件が変わりました。この内容は古い可能性があります。</span></div>`;
   h+=`<label class="lbl" for="out-${f.key}">出力 <span class="muted sm">直接編集できます（欄の外に出ると履歴に残ります）</span></label><textarea class="out" id="out-${f.key}" data-out="${i}" rows="${Math.min(22,Math.max(6,ph.text.split("\n").length+1))}" ${s==="generating"?"readonly":""}>${esc(ph.text)}</textarea>`;
-  if(s==="generating")h+=`<div class="row" style="margin-top:10px"><span class="st run">Claudeが書いています… <span class="mono" id="el-${f.key}">0</span>秒</span><span class="sp"></span><button class="btn sm" type="button" data-act="stop">停止</button></div><p class="note">完了まで20〜60秒ほどかかります。</p>`;
+  if(s==="generating")h+=`<div class="row" style="margin-top:10px"><span class="st run">Claudeが書いています… <span class="mono" id="el-${f.key}">0</span>秒</span><span class="sp"></span><button class="btn sm" type="button" data-act="stop">停止</button></div><p class="note">PCのClaude Codeで生成しています。完了まで20〜90秒ほどかかります。</p>`;
   else{
    h+=`<div class="fbbox"><label class="lbl" for="fb-${f.key}">差し戻し指示</label><div class="chips">${CHIPS.map(c=>`<button type="button" class="chip" data-chip="${esc(c)}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
    <textarea id="fb-${f.key}" data-fb="${i}" placeholder="例：フック案をもっと意外性のある切り口にしてください。数字を入れてください。">${esc(fb[f.key]||"")}</textarea><p class="note err" id="fbn-${f.key}" hidden>差し戻し指示を入力してください。</p>
@@ -238,13 +253,14 @@ function route(){const lib=location.hash==="#library";$("#view-editor").hidden=l
 window.addEventListener("hashchange",route);
 
 /* ===================== 接続設定画面 ===================== */
-function openSetupView(){$("#cf-url").value=CONF.gasUrl;$("#cf-cid").value=CONF.clientId;$("#cf-origin").textContent=location.origin;$("#cf-cancel").hidden=!configured;$("#setupv").hidden=false;$("#cf-url").focus()}
+function openSetupView(){$("#cf-url").value=CONF.gasUrl;$("#cf-cid").value=CONF.clientId;$("#cf-bridge").value=CONF.bridgeUrl;$("#cf-origin").textContent=location.origin;$("#cf-cancel").hidden=!configured;$("#setupv").hidden=false;$("#cf-url").focus()}
 $("#nav-setup").addEventListener("click",openSetupView);$("#open-setup").addEventListener("click",openSetupView);
 $("#cf-cancel").addEventListener("click",()=>{$("#setupv").hidden=true});
 $("#setup-form").addEventListener("submit",e=>{e.preventDefault();const u=$("#cf-url").value.trim(),c=$("#cf-cid").value.trim(),er=$("#cf-err");
  if(!GAS_RE.test(u)){er.hidden=false;er.textContent="GASのURLは https://script.google.com/macros/s/……/exec の形式で入力してください（/dev のURLは使えません）。";return}
  if(!CID_RE.test(c)){er.hidden=false;er.textContent="クライアントIDは ……apps.googleusercontent.com の形式で入力してください。";return}
- LS.set("igp-config",{gasUrl:u,clientId:c});location.reload()});
+ const br=$("#cf-bridge").value.trim().replace(/\/$/,"")||"http://127.0.0.1:8787";if(!BRIDGE_RE.test(br)){er.hidden=false;er.textContent="中継のURLは http://127.0.0.1:8787 の形式で入力してください。";return}
+ LS.set("igp-config",{gasUrl:u,clientId:c,bridgeUrl:br});location.reload()});
 
 /* ===================== 起動 ===================== */
 async function boot(){await loadAll();
@@ -255,5 +271,7 @@ async function boot(){await loadAll();
 
 $("#in-tone").innerHTML=TONES.map(t=>`<option>${esc(t)}</option>`).join("");
 post=newPost(true);renderAll();route();
+checkBridge();setInterval(()=>{if(busy===null)checkBridge()},20000);
+$("#bridge-st").addEventListener("click",()=>{$("#bridgev").hidden=false;checkBridge()});$("#bv-close").addEventListener("click",()=>{$("#bridgev").hidden=true});$("#bv-retry").addEventListener("click",async()=>{toast(await checkBridge()?"PCの中継に接続できました":"まだ接続できません")});
 if(!configured)openSetupView();else{showLogin("");initGoogle()}
 }

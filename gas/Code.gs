@@ -2,8 +2,8 @@
  * Instagram投稿ワークフロー — バックエンド（Google Apps Script）
  *
  * 役割
- *  - Claude API（Anthropic Messages API）の呼び出し
  *  - 投稿データ・既定プロンプトの保存（このスクリプトが紐付いたスプレッドシート）
+ *  - 文章の生成はここでは行いません（PCの Claude Code を使う中継 bridge/server.mjs が担当）
  *
  * 認証
  *  - GitHub Pages から Google ログインの ID トークンを本文に入れて送る
@@ -11,10 +11,8 @@
  *    スクリプトプロパティ ALLOWED_EMAILS の許可リストと照合する
  *
  * スクリプトプロパティ（プロジェクトの設定 → スクリプト プロパティ）
- *  - ANTHROPIC_API_KEY : Claude API キー（必須）
  *  - GOOGLE_CLIENT_ID  : Google ログイン用 OAuth クライアントID（必須）
  *  - ALLOWED_EMAILS    : 利用を許可するメールアドレス。カンマ区切り（必須）
- *  - MODEL             : 使うモデル（任意。既定 claude-sonnet-5-5）
  *
  * 注意：スクリプトプロパティはこのスプレッドシート／スクリプトの編集者全員が読めます。
  *       スプレッドシートは他の人と共有しないでください。
@@ -29,10 +27,8 @@ const CHUNK = 40000;              // 1セル50,000文字の上限より小さく
 const CHUNK_MARK = '~';           // 分割セルの先頭に付ける印（数式として解釈させない）
 const MAX_BODY = 600000;
 const MAX_POST_CHARS = 400000;
-const MAX_PROMPT_CHARS = 120000;
 const PHASE_KEYS = ['plan', 'structure', 'caption', 'hashtags', 'visual'];
 const RATE = {
-  generate: { limit: 40, windowSec: 600 },
   other: { limit: 400, windowSec: 600 },
   auth: { limit: 300, windowSec: 600 }   // 未キャッシュのトークン検証（全体）
 };
@@ -40,7 +36,6 @@ const RATE = {
 /** 許可した処理だけの対応表（動的な関数呼び出しはしない） */
 const HANDLERS = {
   ping: ping_,
-  generate: generate_,
   list: list_,
   get: get_,
   save: save_,
@@ -62,7 +57,7 @@ function doPost(e) {
     action = typeof req.action === 'string' ? req.action : '';
     if (!Object.prototype.hasOwnProperty.call(HANDLERS, action)) fail_('bad_request', '不明な操作です。');
     email = verifyIdToken_(req.idToken);               // データに触れる前に必ず本人確認
-    rateLimit_(email, action === 'generate' ? 'generate' : 'other');
+    rateLimit_(email, 'other');
     const data = HANDLERS[action](req, email);
     if (action !== 'list' && action !== 'get' && action !== 'ping') {
       log_(email, action, (req.id || (req.post && req.post.id) || '').toString().slice(0, 60));
@@ -164,54 +159,10 @@ function rateLimit_(email, kind) {
   if (n > r.limit) fail_('rate_limited', '短時間に操作が集中しています。しばらく待ってから再度お試しください。');
 }
 
-/* ===================== Claude ===================== */
+/* ===================== 疎通確認 ===================== */
 
 function ping_(req, email) {
-  return { email: email, model: prop_('MODEL') || 'claude-sonnet-5-5' };
-}
-
-function generate_(req) {
-  let messages = req.input;
-  if (typeof messages === 'string') messages = [{ role: 'user', content: messages }];
-  if (!Array.isArray(messages) || messages.length < 1 || messages.length > 7) fail_('bad_request', '生成の入力が不正です。');
-  let total = 0;
-  messages = messages.map(function (m, i) {
-    if (!m || (m.role !== 'user' && m.role !== 'assistant') || typeof m.content !== 'string' || !m.content) {
-      fail_('bad_request', '生成の入力が不正です。');
-    }
-    total += m.content.length;
-    return { role: m.role, content: m.content };
-  });
-  if (messages[messages.length - 1].role !== 'user') fail_('bad_request', '生成の入力が不正です。');
-  if (total > MAX_PROMPT_CHARS) fail_('too_large', '入力が長すぎます。前のフェーズの内容を短くしてください。');
-
-  const apiKey = prop_('ANTHROPIC_API_KEY');
-  if (!apiKey) fail_('config', 'サーバーの設定（ANTHROPIC_API_KEY）が未完了です。');
-  const maxTokens = Math.max(256, Math.min(4000, Number(req.maxTokens) || 3000));
-
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-    method: 'post',
-    contentType: 'application/json',
-    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({
-      model: prop_('MODEL') || 'claude-sonnet-5-5',
-      max_tokens: maxTokens,
-      system: 'あなたは日本語のInstagram投稿制作を支援するアシスタントです。指示された出力ルールを厳守し、前置きや後書きは書きません。',
-      messages: messages
-    }),
-    muteHttpExceptions: true
-  });
-  const code = res.getResponseCode();
-  if (code === 200) {
-    const body = JSON.parse(res.getContentText());
-    const text = (body.content || []).filter(function (c) { return c.type === 'text'; }).map(function (c) { return c.text; }).join('');
-    return { text: text, truncated: body.stop_reason === 'max_tokens' };
-  }
-  console.error('Claude API ' + code + ': ' + res.getContentText().slice(0, 500));
-  if (code === 429) fail_('rate_limited', 'Claude APIの利用上限に達しました。しばらく待ってから再度お試しください。');
-  if (code === 529 || code >= 500) fail_('overloaded', 'Claudeが混み合っています。少し待ってから再度お試しください。');
-  if (code === 401 || code === 403) fail_('config', 'Claude APIキーを確認してください。');
-  fail_('upstream', 'Claude APIの呼び出しに失敗しました（' + code + '）。');
+  return { email: email };
 }
 
 /* ===================== スプレッドシート ===================== */
@@ -372,7 +323,7 @@ function setup() {
   postsSheet_();
   settingsSheet_();
   sheet_(SHEET_LOG, ['at', 'email', 'action', 'detail']);
-  const missing = ['ANTHROPIC_API_KEY', 'GOOGLE_CLIENT_ID', 'ALLOWED_EMAILS'].filter(function (k) { return !prop_(k); });
+  const missing = ['GOOGLE_CLIENT_ID', 'ALLOWED_EMAILS'].filter(function (k) { return !prop_(k); });
   UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo', { muteHttpExceptions: true });   // 外部通信の権限承認用
   if (missing.length) {
     console.warn('未設定のスクリプトプロパティ: ' + missing.join(', '));

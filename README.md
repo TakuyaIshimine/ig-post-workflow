@@ -3,89 +3,90 @@
 Instagram投稿を「企画 → 構成 → キャプション → ハッシュタグ → 画像指示」の5フェーズで作るアプリです。
 各フェーズで内容を確認し、承認して次へ進むか、指示を書いて差し戻して再生成できます。
 
+公開URL：<https://takuyaishimine.github.io/ig-post-workflow/>
+
+## 構成
+
 - 画面：GitHub Pages（`index.html` / `app.js` / `config.js`）
-- バックエンド：Google Apps Script（`gas/Code.gs`）
-  - Claude API（Anthropic）の呼び出し
-  - 投稿データ・既定プロンプトの保存（GASを紐付けたスプレッドシート）
-- 認証：Googleログイン（IDトークンをGAS側で検証し、許可したメールアドレスだけ利用可）
+- 保存：Google Apps Script（`gas/Code.gs`）＋ スプレッドシート
+- 生成：PC上の中継（`bridge/server.mjs`）→ Claude Code（`claude -p`）
+  - Claude Code に Pro / Max プランでログインしていれば、**サブスクの利用枠の中で生成**します。API料金はかかりません。
+- 認証：Googleログイン（IDトークンをGASで検証し、許可したメールアドレスだけ保存・閲覧できる）
 
 ```
 ブラウザ（GitHub Pages）
-  │  Googleログイン → IDトークン
-  │  POST text/plain {action, idToken, ...}
-  ▼
-GAS Webアプリ（/exec）
-  ├─ tokeninfo でIDトークン検証 + 許可リスト照合
-  ├─ Claude API（APIキーはスクリプトプロパティ）
-  └─ スプレッドシート（posts / settings / log シート）
+  ├─ 生成：POST http://127.0.0.1:8787/generate → 中継 → claude -p（サブスク）
+  └─ 保存：POST text/plain {action, idToken, ...} → GAS Webアプリ
+                ├─ tokeninfo でIDトークン検証 + 許可リスト照合
+                └─ スプレッドシート（posts / settings / log シート）
 ```
 
-## セットアップ
+## PCの中継を起動する（生成に必要）
 
-### 1. GAS（バックエンド）を作る
+初回のみ：
 
-1. Googleドライブで新しいスプレッドシートを作成します（他の人とは共有しないでください）。
-2. メニューの「拡張機能 → Apps Script」を開きます。
-3. `コード.gs` の中身を [`gas/Code.gs`](gas/Code.gs) の内容に置き換えます。
-4. 左の「プロジェクトの設定（歯車）」で「『appsscript.json』マニフェスト ファイルをエディタで表示する」をオンにし、
-   エディタに出てきた `appsscript.json` を [`gas/appsscript.json`](gas/appsscript.json) の内容に置き換えます。
+1. [Node.js](https://nodejs.org/)（18以降）をインストール
+2. Claude Code をインストールしてログイン（コマンドプロンプトで実行）
+   ```bat
+   npm install -g @anthropic-ai/claude-code
+   claude
+   ```
+   起動したら `/login` で **Pro プランのアカウント**にログインし、`/exit` で終了します。
+3. このリポジトリを取得
+   ```bat
+   git clone https://github.com/TakuyaIshimine/ig-post-workflow.git
+   ```
 
-### 2. Googleログイン用の OAuth クライアントIDを作る
+毎回：
 
-1. [Google Cloud Console](https://console.cloud.google.com/) でプロジェクトを選びます（新規作成でも可）。
-2. 「APIとサービス → OAuth 同意画面」を設定します。
-   - 個人の Google アカウントなら「外部」を選び、公開ステータスが「テスト」の場合は「テストユーザー」に自分のメールアドレスを追加します。
-3. 「APIとサービス → 認証情報 → 認証情報を作成 → OAuth クライアント ID」
-   - アプリケーションの種類：**ウェブ アプリケーション**
-   - 承認済みの JavaScript 生成元：**`https://takuyaishimine.github.io`**
-   - リダイレクト URI は不要です。
-4. 作成されたクライアントID（`……apps.googleusercontent.com`）を控えます。
+- `ig-post-workflow\bridge\start-bridge.cmd` をダブルクリックします。黒いウィンドウは開いたままにしてください（閉じると止まります）。
+- 画面右上が「PCのClaude Code 接続中」になれば生成できます。
+- 初回はブラウザが「ローカルネットワーク上のデバイスへのアクセス」の許可を求めることがあります。許可してください。
 
-### 3. スクリプトプロパティを設定する
+### 中継の安全対策
 
-Apps Script の「プロジェクトの設定 → スクリプト プロパティ」に追加します。
+- `127.0.0.1` だけで待ち受けるため、他のPCからは届きません。
+- `https://takuyaishimine.github.io` 以外のサイトからの依頼は拒否します（Origin と Host を確認）。
+- 環境変数 `ANTHROPIC_API_KEY` があっても子プロセスに渡さないため、API従量課金にはなりません。
+- 作業フォルダは空の一時フォルダで、生成のたびにツールは使わせません（`--max-turns 1`）。
 
-| プロパティ | 値 |
-|---|---|
-| `ANTHROPIC_API_KEY` | Claude API キー（[Anthropic Console](https://console.anthropic.com/) で発行） |
-| `GOOGLE_CLIENT_ID` | 手順2のクライアントID |
-| `ALLOWED_EMAILS` | 利用を許可するメールアドレス（カンマ区切りで複数可） |
-| `MODEL` | 任意。使うモデル名（既定：`claude-sonnet-5-5`） |
+### 中継の設定（任意の環境変数）
 
-### 4. 権限を承認してデプロイする
+| 変数 | 既定値 | 内容 |
+|---|---|---|
+| `BRIDGE_MODEL` | `sonnet` | 使うモデル（`opus` / `haiku` なども可。上位モデルほど利用枠を多く使います） |
+| `BRIDGE_PORT` | `8787` | 待ち受けポート（変えた場合は画面の「接続設定」も変更） |
+| `BRIDGE_ORIGINS` | `https://takuyaishimine.github.io` | 依頼を受け付けるサイト（カンマ区切り） |
 
-1. エディタ上部の関数選択で `setup` を選び「実行」します。権限の承認画面が出たら許可します。
-   実行ログに「設定はそろっています」と出ればOKです。
-2. 「デプロイ → 新しいデプロイ → 種類：ウェブアプリ」
-   - 次のユーザーとして実行：**自分**
-   - アクセスできるユーザー：**全員**
-3. 表示されたウェブアプリの URL（`https://script.google.com/macros/s/……/exec`）を控えます。
+## GAS（保存）のセットアップ
 
-### 5. 画面に接続先を設定する
+1. スプレッドシートを作り、「拡張機能 → Apps Script」に [`gas/Code.gs`](gas/Code.gs) を貼り付けます。
+2. 「プロジェクトの設定」で「appsscript.json をエディタで表示」をオンにし、[`gas/appsscript.json`](gas/appsscript.json) を貼り付けます。
+3. スクリプトプロパティを設定します。
 
-<https://takuyaishimine.github.io/ig-post-workflow/> を開くと「接続設定」が出るので、
-GAS の URL とクライアントID を入力します（このブラウザに保存されます）。
+   | プロパティ | 値 |
+   |---|---|
+   | `GOOGLE_CLIENT_ID` | Googleログイン用 OAuth クライアントID |
+   | `ALLOWED_EMAILS` | 利用を許可するメールアドレス（カンマ区切り） |
 
-毎回入力したくない場合は、[`config.js`](config.js) の `gasUrl` と `googleClientId` を書き換えてコミットしてください。
-どちらも秘密情報ではないので、公開リポジトリに書いても問題ありません。**APIキーは絶対に書かないでください。**
+4. 「デプロイ → 新しいデプロイ → ウェブアプリ」（実行：自分／アクセス：全員）。権限を承認して、表示された URL を [`config.js`](config.js) の `gasUrl` に入れます。
 
-## GAS のコードを更新したとき
+OAuth クライアントID は Google Cloud の「Google Auth Platform → クライアント」で「ウェブ アプリケーション」を作り、承認済みの JavaScript 生成元に `https://takuyaishimine.github.io` を登録します。公開ステータスが「テスト中」の間は、「対象 → テストユーザー」に登録したアカウントだけがログインできます。
 
-「デプロイ → デプロイを管理 → 編集（鉛筆）→ バージョン：新バージョン → デプロイ」で更新すると、URL が変わりません。
-「新しいデプロイ」を作るとURLが変わり、古いデプロイも動き続けるので、使わないデプロイはアーカイブしてください。
+### GAS のコードを更新したとき
+
+「デプロイ → デプロイを管理 → 編集（鉛筆）→ バージョン：新バージョン → デプロイ」で更新すると URL が変わりません。使わなくなったデプロイはアーカイブしてください。
 
 ## セキュリティについて
 
-- GAS の URL は誰でも呼べる公開APIになります。そのため、すべての操作の前に Google の IDトークンを検証し、`ALLOWED_EMAILS` にないアカウントは拒否します。
-- IDトークンはブラウザのメモリにだけ保持し、localStorage には保存しません。
+- GAS の URL は誰でも呼べる公開APIになるため、すべての操作の前に Google の IDトークンを検証し、`ALLOWED_EMAILS` にないアカウントは拒否します。
+- IDトークンはブラウザのメモリにだけ保持します。
 - 投稿は所有者のメールアドレスと紐付け、本人の投稿だけを読み書きできます。
-- 生成は1アカウントあたり10分40回まで、トークン検証は全体で10分300回までに制限しています。
-- シートへ書き込む文字列は数式として解釈されないよう無害化しています。
-- スクリプトプロパティ（APIキーなど）はスプレッドシートとスクリプトの編集者全員が読めます。スプレッドシートは共有しないでください。
-- 操作ログは `log` シートに残ります（最新5,000件程度）。
+- 操作回数の制限、書き込みの排他制御、シートの数式インジェクション対策、操作ログ（`log` シート）があります。
+- スクリプトプロパティはスプレッドシートとスクリプトの編集者全員が読めます。スプレッドシートは共有しないでください。
 
 ## 制限事項
 
-- GAS 経由のため、生成結果は逐次表示されず、完了まで20〜60秒ほどかかります。
-- 1つの投稿データは約40万文字まで（各フェーズの履歴は最新10版まで保持）。
-- `spreadsheets.currentonly` 権限で動かしています。もし「権限がありません」というエラーが出る場合は、`appsscript.json` の該当行を `https://www.googleapis.com/auth/spreadsheets` に変えて再承認してください。
+- 生成は PC で中継を起動している間だけ使えます（スマホからは保存した内容の閲覧・編集のみ）。
+- 生成は Claude Code の利用枠を使います。上限に達すると、リセットされるまで生成できません。
+- サブスクの利用は、本人が自分のPCで使う範囲に限ってください（他の人に中継を使わせるのは利用規約の対象外です）。

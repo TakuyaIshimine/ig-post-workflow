@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: https://*.googleusercontent.com; connect-src https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: https://*.googleusercontent.com; connect-src https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/ http://127.0.0.1:* http://localhost:*; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Instagram投稿ワークフロー</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -36,6 +36,7 @@ input,select,textarea{font:14px/1.6 var(--sans);color:var(--text);background:var
 .nav a,.navb{width:44px;height:44px;border-radius:8px;display:grid;place-items:center;color:var(--muted);border:0;background:transparent;cursor:pointer}.nav a:hover,.navb:hover{background:var(--muted-bg)}.nsp{flex:1}.nav a[aria-current=page]{color:var(--accent);background:var(--accent-soft)}
 .nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .hd{height:56px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 24px}
+.stb{border:0;background:transparent;cursor:pointer;font:12px var(--sans);padding:6px 4px;border-radius:4px}.stb:hover{background:var(--muted-bg)}
 .crumb{font-size:13px;color:var(--muted);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.crumb b{color:var(--text);font-weight:500}
 .page{padding:24px 32px 40px}
 .banner{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:16px;background:var(--sky-soft);color:var(--sky-text)}.banner.warn{background:var(--warn-chip);color:var(--warn-t)}.banner.err{background:var(--danger-soft);color:var(--danger)}
@@ -52,6 +53,7 @@ input,select,textarea{font:14px/1.6 var(--sans);color:var(--text);background:var
 <div class="main">
 <header class="hd">
   <div class="crumb" id="crumb">投稿作成 / <b>無題の投稿</b></div>
+  <button type="button" class="st mut stb" id="bridge-st" title="PCの中継の状態">PCのClaude Code 確認中</button>
   <span class="muted sm mono" id="me"></span><button class="btn sm ghost" id="logout" type="button" hidden>ログアウト</button>
   <span class="st mut" id="save-st">未保存</span>
   <button class="btn sm" id="new-btn" type="button">新規投稿</button>
@@ -204,10 +206,23 @@ table{width:100%;border-collapse:collapse}th{font-size:12px;font-weight:500;colo
   <p class="muted">GASのWebアプリURLと、GoogleログインのクライアントIDを入力してください。この端末のブラウザに保存されます（どちらも秘密情報ではありません）。</p>
   <div class="field"><label for="cf-url">GAS WebアプリURL（/exec で終わるURL）</label><input id="cf-url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/……/exec"></div>
   <div class="field"><label for="cf-cid">OAuth クライアントID</label><input id="cf-cid" autocomplete="off" placeholder="……apps.googleusercontent.com"></div>
+  <div class="field"><label for="cf-bridge">PCの中継のURL（通常は変更不要）</label><input id="cf-bridge" autocomplete="off" placeholder="http://127.0.0.1:8787"></div>
   <div><span class="lbl">承認済みのJavaScript生成元に登録するURL</span><div class="origin" id="cf-origin"></div></div>
   <p class="note err" id="cf-err" hidden></p>
   <div class="row"><button class="btn ghost" type="button" id="cf-cancel">閉じる</button><span class="sp"></span><button class="btn pri" type="submit">保存して再読み込み</button></div>
 </form></div>
+<div class="gate" id="bridgev" hidden><div class="gcard" role="dialog" aria-labelledby="bv-h">
+  <h1 id="bv-h">PCのClaude Codeで生成します</h1>
+  <p class="muted">文章の生成は、このPCにインストールした Claude Code（Proプランでログイン）で行います。サブスクの利用枠の中で動き、API料金はかかりません。</p>
+  <ol class="steps-ol">
+    <li>初回のみ：Node.js と Claude Code をインストールし、コマンドプロンプトで <code>claude</code> を起動して <code>/login</code> でProプランのアカウントにログイン</li>
+    <li>リポジトリの <code>bridge\start-bridge.cmd</code> をダブルクリックして中継を起動（黒いウィンドウは開いたままにします）</li>
+    <li>ブラウザに「ローカルネットワークへのアクセス」の許可を求められたら許可</li>
+  </ol>
+  <p class="note">中継はこのPCの中だけで待ち受け、このサイト以外からの依頼は拒否します。PCの電源が切れている間は生成できません（保存・閲覧は使えます）。</p>
+  <div class="row"><button class="btn ghost" type="button" id="bv-close">閉じる</button><span class="sp"></span><button class="btn pri" type="button" id="bv-retry">接続を確認する</button></div>
+</div></div>
+<style>.steps-ol{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:13px}.steps-ol code{font:12px var(--mono);background:var(--muted-bg);padding:1px 4px;border-radius:3px}</style>
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <script src="config.js"></script>
 <script src="https://accounts.google.com/gsi/client" async></script>
