@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: https://*.googleusercontent.com; connect-src https://script.google.com https://script.googleusercontent.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Instagram投稿ワークフロー</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* VOICE: 落ち着いた業務ツール。各フェーズを「確認→承認／差し戻し」で淡々と回す
+   IDEA: 編集部の校正ゲラ。フェーズごとに赤入れ（差し戻し指示）して戻す回覧フロー
+   PICTURE: 右側のスマホ型プレビュー。承認が進むほど実際の投稿の姿に近づく
+   COLOUR and TYPE: 白基調・紺の文字・アクセントは青1色。Noto Sans JP + IBM Plex Mono
+   LAYOUT: 64pxナビ + 56pxヘッダー。左にフェーズの縦並び、右にプレビュー。狭い画面では縦積み */
+:root{color-scheme:light dark;--bg:light-dark(#F7F9FB,#0F1620);--surface:light-dark(#FFFFFF,#16202C);--sunken:light-dark(#EEF2F6,#0B111A);--muted-bg:light-dark(#F1F4F7,#1C2733);--border:light-dark(#E3E8EE,#263241);--border-in:light-dark(#D5DCE4,#35424F);--dashed:light-dark(#C4CDD8,#465567);--text:light-dark(#1B2A47,#E6ECF3);--muted:light-dark(#5B6B82,#9AA8BA);--accent:light-dark(#1466C4,#62A8F5);--accent-h:light-dark(#0E4F99,#8BC0F8);--accent-soft:light-dark(#EAF2FC,#16304D);--on-accent:light-dark(#FFFFFF,#0B1726);--ring:light-dark(rgba(20,102,196,.16),rgba(98,168,245,.3));--sky:#29B5E8;--sky-soft:light-dark(#E6F6FC,#0E2F3D);--sky-text:light-dark(#0B5C7A,#8FD8F2);--warn-b:#E0A33B;--warn-bg:light-dark(#FFFBF3,#2A2112);--warn-chip:light-dark(#FFF4E0,#3A2C12);--warn-t:light-dark(#7A4A00,#F2C77A);--ok:light-dark(#1F7A4D,#6FCF9C);--ok-soft:light-dark(#E8F4EE,#12301F);--danger:light-dark(#B42318,#F08A80);--danger-soft:light-dark(#FDECEA,#3A1714);--sans:"Noto Sans JP",system-ui,sans-serif;--mono:"IBM Plex Mono",ui-monospace,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.6 var(--sans);overflow-x:clip}
+h1,h2,p{margin:0}.mono{font-family:var(--mono)}.muted{color:var(--muted)}.sm{font-size:12px}[hidden]{display:none!important}
+.btn{height:36px;padding:0 14px;border-radius:6px;border:1px solid var(--border-in);background:var(--surface);color:var(--text);font:500 13px var(--sans);cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{background:var(--muted-bg)}.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}.btn.pri:hover{background:var(--accent-h)}.btn.ghost{border-color:transparent;background:transparent;color:var(--muted)}.btn.ghost:hover{background:var(--muted-bg);color:var(--text)}.btn.sm{height:32px;padding:0 10px}.btn.danger{background:var(--danger);border-color:var(--danger);color:var(--on-accent)}.btn:disabled{opacity:.5;cursor:not-allowed}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,select,textarea{font:14px/1.6 var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--border-in);border-radius:6px;width:100%}input,select{height:36px;padding:0 10px}textarea{padding:8px 10px;resize:vertical}input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px}.ch{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--border)}.ch h2{font-size:14px;font-weight:700}.cb{padding:16px 20px 20px}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}.st::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--dashed)}.st.ok{color:var(--ok)}.st.ok::before{background:var(--ok)}.st.run{color:var(--accent)}.st.run::before{background:var(--sky)}.st.acc{color:var(--accent)}.st.acc::before{background:var(--accent)}.st.warn{color:var(--warn-t)}.st.warn::before{background:var(--warn-b)}.st.mut{color:var(--muted)}.st.err{color:var(--danger)}.st.err::before{background:var(--danger)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:700px){input,select,textarea{font-size:16px}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-columns:64px minmax(0,1fr);min-height:100vh}
+.nav{background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;align-items:center;gap:8px;padding:10px 0}
+.logo{width:36px;height:36px;border-radius:8px;background:var(--text);color:var(--surface);display:grid;place-items:center;font-weight:700;font-size:15px;margin-bottom:10px}
+.nav a,.navb{width:44px;height:44px;border-radius:8px;display:grid;place-items:center;color:var(--muted);border:0;background:transparent;cursor:pointer}.nav a:hover,.navb:hover{background:var(--muted-bg)}.nsp{flex:1}.nav a[aria-current=page]{color:var(--accent);background:var(--accent-soft)}
+.nav svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.hd{height:56px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 24px}
+.crumb{font-size:13px;color:var(--muted);flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.crumb b{color:var(--text);font-weight:500}
+.page{padding:24px 32px 40px}
+.banner{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:8px;font-size:13px;margin-bottom:16px;background:var(--sky-soft);color:var(--sky-text)}.banner.warn{background:var(--warn-chip);color:var(--warn-t)}.banner.err{background:var(--danger-soft);color:var(--danger)}
+@media(max-width:700px){.app{grid-template-columns:1fr;grid-template-rows:auto 1fr}.nav{flex-direction:row;border-right:0;border-bottom:1px solid var(--border);padding:6px 12px;position:sticky;top:0;z-index:5}.logo{margin:0 6px 0 0}.hd{padding:0 16px}.page{padding:16px 16px 32px}#me{display:none}.nsp{flex:1}}
+</style>
+<div class="app">
+<nav class="nav" aria-label="メイン">
+  <div class="logo" aria-hidden="true">投</div>
+  <a href="#editor" id="nav-editor" aria-label="投稿を作成" title="投稿を作成"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></a>
+  <a href="#library" id="nav-library" aria-label="保存した投稿" title="保存した投稿"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg></a>
+  <span class="nsp"></span>
+  <button type="button" class="navb" id="nav-setup" aria-label="接続設定" title="接続設定"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</nav>
+<div class="main">
+<header class="hd">
+  <div class="crumb" id="crumb">投稿作成 / <b>無題の投稿</b></div>
+  <span class="muted sm mono" id="me"></span><button class="btn sm ghost" id="logout" type="button" hidden>ログアウト</button>
+  <span class="st mut" id="save-st">未保存</span>
+  <button class="btn sm" id="new-btn" type="button">新規投稿</button>
+</header>
+
+<style>
+.ed{display:grid;grid-template-columns:minmax(0,1fr) 372px;gap:20px;align-items:start}
+.col{display:flex;flex-direction:column;gap:20px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}.full{grid-column:1/-1}
+.field label,.lbl{display:block;font-size:13px;font-weight:500;margin-bottom:6px}.req{color:var(--danger);margin-left:2px}
+.note{font-size:12px;color:var(--muted);margin-top:6px}.note.err{color:var(--danger)}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--muted-bg);padding:3px;border-radius:6px;gap:3px}.seg button{height:30px;border:0;border-radius:4px;background:transparent;color:var(--muted);font:13px var(--sans);cursor:pointer}.seg button[aria-checked=true]{background:var(--surface);color:var(--text);font-weight:700;box-shadow:0 1px 2px rgba(27,42,71,.12)}
+.cf{display:flex;align-items:center;gap:12px;padding:0 20px 18px}.cf .note{flex:1;margin:0}
+@media(max-width:1080px){.ed{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.grid2{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main class="page" id="view-editor">
+  <div id="banners"></div>
+  <div class="ed">
+  <div class="col">
+    <section class="card" id="setup" aria-labelledby="setup-h">
+      <div class="ch"><h2 id="setup-h">投稿の条件</h2><span class="muted sm" id="sample-note">入力例が入っています。書き換えてお使いください</span></div>
+      <div class="cb grid2">
+        <div class="field full"><label for="in-theme">テーマ<span class="req" aria-hidden="true">*</span></label><input id="in-theme" data-k="theme" placeholder="例：朝5分でできる自己肯定感の上げ方" required></div>
+        <div class="field"><label for="in-account">アカウント名・ジャンル</label><input id="in-account" data-k="account" placeholder="例：@kokoro_lab／心理学"></div>
+        <div class="field"><label for="in-target">ターゲット</label><input id="in-target" data-k="target" placeholder="例：仕事で自信をなくしがちな20代後半の会社員"></div>
+        <div class="field"><span class="lbl" id="fmt-l">投稿形式</span><div class="seg" role="radiogroup" aria-labelledby="fmt-l" id="fmt"><button type="button" role="radio" data-v="carousel">カルーセル</button><button type="button" role="radio" data-v="single">単体画像</button><button type="button" role="radio" data-v="reel">リール</button></div></div>
+        <div class="field" id="slides-f"><label for="in-slides">枚数（カルーセル）</label><select id="in-slides" data-k="slides"><option>5</option><option>6</option><option>7</option><option selected>8</option><option>9</option><option>10</option></select></div>
+        <div class="field"><label for="in-tone">トーン</label><select id="in-tone" data-k="tone"></select></div>
+        <div class="field full"><label for="in-notes">補足（避けたい表現・独自ハッシュタグ・参考投稿など）</label><textarea id="in-notes" data-k="notes" rows="2" placeholder="例：断定的な表現は避ける。独自タグ #ココロラボ を入れる"></textarea></div>
+      </div>
+      <div class="cf"><p class="note" id="setup-note">条件を変えると、生成済みのフェーズは「要再確認」になります。</p><button class="btn pri" id="gen0" type="button">企画を生成</button></div>
+    </section>
+
+<style>
+.steps{display:flex;gap:0;overflow-x:auto;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px}
+.steps button{flex:1 0 120px;display:flex;align-items:center;gap:8px;border:0;background:transparent;border-radius:6px;padding:8px 10px;cursor:pointer;text-align:left;color:var(--text);font:13px var(--sans)}.steps button:hover{background:var(--muted-bg)}
+.steps .n{width:24px;height:24px;flex:none;border-radius:50%;display:grid;place-items:center;font:500 12px var(--mono);border:1px solid var(--border-in);color:var(--muted)}
+.steps .done .n{background:var(--ok);border-color:var(--ok);color:var(--on-accent)}.steps .cur .n{border-color:var(--accent);color:var(--accent);box-shadow:0 0 0 3px var(--ring)}.steps .stale .n{border-color:var(--warn-b);color:var(--warn-t);border-style:dashed}
+.steps .t{display:flex;flex-direction:column;line-height:1.3}.steps .t small{font-size:12px;color:var(--muted)}
+.ph .num{font:500 12px var(--mono);color:var(--muted)}.ph .desc{flex:1;font-size:12px;color:var(--muted)}
+.pill{font:500 11px var(--mono);border:1px solid var(--border);border-radius:14px;padding:1px 8px;color:var(--muted)}
+.ph.s-stale{border-color:var(--warn-b)}.ph.s-approved .ch{background:var(--ok-soft);border-radius:8px 8px 0 0}
+.empty{border:1px dashed var(--dashed);border-radius:8px;background:var(--bg);padding:18px;text-align:center;color:var(--muted);font-size:13px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.out{min-height:140px;max-height:560px;field-sizing:content;line-height:1.7}
+.out[readonly]{background:var(--muted-bg)}
+.fbbox{margin-top:14px;padding:14px;border-radius:8px;background:var(--bg);border:1px solid var(--border)}
+.fbbox textarea{min-height:64px;field-sizing:content;margin-bottom:8px}.fbbox textarea.bad{border-color:var(--danger)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.chip{font:12px var(--sans);height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--border-in);background:var(--surface);color:var(--muted);cursor:pointer}.chip:hover{color:var(--accent);border-color:var(--accent)}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.sp{flex:1}
+.stale-b{margin-bottom:12px}
+details.more{margin-top:12px;border-top:1px solid var(--border);padding-top:10px}details.more>summary{cursor:pointer;font-size:13px;color:var(--muted);padding:6px 0;list-style-position:inside}details.more>summary:hover{color:var(--accent)}
+.hl{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}.hl li{border:1px solid var(--border);border-radius:6px;padding:8px 10px}
+.hv{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px}.hv .sp{flex:1}
+.badge{font-size:11px;padding:1px 8px;border-radius:10px;background:var(--sky-soft);color:var(--sky-text)}.badge.fbk{background:var(--warn-chip);color:var(--warn-t)}
+.hfb{font-size:12px;color:var(--warn-t);margin-top:4px;white-space:pre-wrap}
+.hl pre{white-space:pre-wrap;font:12px/1.6 var(--sans);background:var(--bg);padding:8px;border-radius:4px;margin:6px 0 0;max-height:240px;overflow:auto}
+.hl details summary{font-size:12px;color:var(--muted);cursor:pointer;margin-top:4px}
+.prt{min-height:160px;font-size:13px}
+.rule{font-size:12px;color:var(--muted);background:var(--muted-bg);border-radius:4px;padding:8px 10px;margin:8px 0;white-space:pre-wrap}
+.done-b{background:var(--ok-soft);color:var(--ok);border-radius:8px;padding:12px 16px;font-size:13px}
+</style>
+    <nav class="steps" id="steps" aria-label="フェーズ"></nav>
+    <div class="col" id="phases"></div>
+  </div>
+
+<style>
+.pv{position:sticky;top:16px;display:flex;flex-direction:column;gap:12px}
+.pvwrap{background:var(--sunken);border-radius:8px;padding:20px;display:flex;justify-content:center}
+.phone{width:100%;max-width:320px;background:#fff;color:#1B2A47;border-radius:28px;border:8px solid #1B2A47;overflow:hidden;box-shadow:0 12px 32px rgba(27,42,71,.18)}
+.pt{display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:13px;font-weight:700}.av{width:28px;height:28px;border-radius:50%;background:conic-gradient(#E0A33B,#B42318,#1466C4,#E0A33B);padding:2px}.av::after{content:"";display:block;width:100%;height:100%;border-radius:50%;background:#fff}
+.media{position:relative}
+.track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;aspect-ratio:4/5;background:#EEF2F6}.track::-webkit-scrollbar{display:none}.reel .track{aspect-ratio:9/14}
+.slide{flex:0 0 100%;scroll-snap-align:start;padding:28px 42px;display:flex;flex-direction:column;justify-content:center;gap:10px;position:relative;overflow:hidden}
+.slide .sn{position:absolute;top:10px;right:12px;font:11px var(--mono);opacity:.7}.slide .sl{position:absolute;top:10px;left:12px;font-size:11px;opacity:.7}
+.slide strong{font-size:19px;line-height:1.35;text-wrap:balance}.slide p{font-size:12.5px;line-height:1.65;white-space:pre-wrap;overflow:hidden;display:-webkit-box;-webkit-line-clamp:9;-webkit-box-orient:vertical}
+.pv-empty{flex:0 0 100%;display:grid;place-items:center;text-align:center;padding:24px;font-size:13px;color:#5B6B82;border:1px dashed #C4CDD8;margin:12px;border-radius:8px}
+.arrow{position:absolute;top:50%;translate:0 -50%;width:32px;height:32px;border-radius:50%;border:0;background:rgba(255,255,255,.9);color:#1B2A47;cursor:pointer;font-size:16px;box-shadow:0 1px 3px rgba(0,0,0,.2)}.arrow.l{left:6px}.arrow.r{right:6px}
+.dots{display:flex;justify-content:center;gap:4px;padding:8px 0 2px}.dots i{width:6px;height:6px;border-radius:50%;background:#C4CDD8}.dots i.on{background:#1466C4}
+.cap .cm{color:#5B6B82}.cap{padding:6px 12px 4px;font-size:13px;white-space:pre-wrap;word-break:break-word}.cap b{margin-right:6px}.cap button{border:0;background:none;color:#5B6B82;font:13px var(--sans);cursor:pointer;padding:0}
+.tags{padding:0 12px 14px;font-size:13px;color:#1466C4;word-break:break-word}
+.pvact{display:flex;flex-direction:column;gap:8px}.pvact .btn{justify-content:center;width:100%}
+@media(max-width:1080px){.pv{position:static}}
+</style>
+  <aside class="pv" aria-label="投稿プレビュー">
+    <div class="card">
+      <div class="ch"><h2>プレビュー</h2><span class="muted sm">承認前の内容も反映されます</span></div>
+      <div class="pvwrap">
+        <div class="phone" id="phone">
+          <div class="pt"><span class="av" aria-hidden="true"></span><span id="pv-acc">your_account</span></div>
+          <div class="media">
+            <div class="track" id="track" tabindex="0" aria-label="スライド"></div>
+            <button class="arrow l" id="prev" type="button" aria-label="前のスライド">‹</button>
+            <button class="arrow r" id="next" type="button" aria-label="次のスライド">›</button>
+          </div>
+          <div class="dots" id="dots" aria-hidden="true"></div>
+          <div class="cap" id="cap"></div>
+          <div class="tags" id="tags"></div>
+        </div>
+      </div>
+    </div>
+    <div class="pvact">
+      <button class="btn" id="copy-cap" type="button">キャプションとハッシュタグをコピー</button>
+      <button class="btn" id="copy-all" type="button">全フェーズの内容をコピー</button>
+    </div>
+  </aside>
+  </div>
+</main>
+
+<style>
+.lhead{display:flex;align-items:baseline;gap:10px;margin-bottom:16px}.lhead h1{font-size:24px;font-weight:700;letter-spacing:.01em}.lhead .sp{flex:1}
+table{width:100%;border-collapse:collapse}th{font-size:12px;font-weight:500;color:var(--muted);background:var(--bg);text-align:left;padding:10px 16px;border-bottom:1px solid var(--border)}td{padding:10px 16px;border-bottom:1px solid var(--border);height:44px}tr:last-child td{border-bottom:0}tbody tr:hover{background:var(--bg)}
+.num{text-align:right;font-family:var(--mono);white-space:nowrap}
+.tlink{border:0;background:none;color:var(--accent);font:500 14px var(--sans);cursor:pointer;text-align:left;padding:0}.tlink:hover{text-decoration:underline}
+.icob{width:44px;height:44px;border:0;background:transparent;border-radius:6px;color:var(--muted);cursor:pointer;display:grid;place-items:center}.icob:hover{background:var(--danger-soft);color:var(--danger)}.icob svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8}
+.skel{height:14px;border-radius:3px;background:var(--muted-bg);margin:12px 16px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 16px;padding-inline-start:calc(16px + 6em);text-align:start;height:auto}.stack td::before{content:attr(data-l);float:inline-start;width:5.5em;margin-inline-start:-6em;color:var(--muted);font-size:12px;font-family:var(--sans)}.stack tr{border-bottom:1px solid var(--border)}}
+</style>
+<main class="page" id="view-library" hidden>
+  <div class="lhead"><h1>保存した投稿</h1><span class="mono muted" id="lib-count"></span><span class="sp"></span><button class="btn pri" id="new-btn2" type="button">新規投稿</button></div>
+  <p class="note" id="lib-note" style="margin:-8px 0 16px"></p>
+  <div class="card" id="lib"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+</main>
+</div>
+</div>
+
+<style>
+.ov{position:fixed;inset:0;background:rgba(27,42,71,.4);display:grid;place-items:center;padding:16px;z-index:20}
+.dlg{background:var(--surface);border-radius:8px;width:min(480px,100%);padding:20px;display:flex;flex-direction:column;gap:12px}.dlg h2{font-size:16px}.dlg .row{justify-content:flex-end}
+.toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:30}
+.toast{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:13px;box-shadow:0 4px 16px rgba(27,42,71,.14);max-width:340px}
+</style>
+<div class="ov" id="ov" hidden><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-h"><h2 id="dlg-h"></h2><p id="dlg-p" class="muted"></p><div class="row"><button class="btn" id="dlg-no" type="button">キャンセル</button><button class="btn danger" id="dlg-yes" type="button">削除する</button></div></div></div>
+<style>
+.gate{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;padding:16px;z-index:15}
+.gcard{background:var(--surface);border:1px solid var(--border);border-radius:8px;width:min(520px,100%);padding:28px;display:flex;flex-direction:column;gap:14px}
+.gcard h1{font-size:20px;font-weight:700}.gcard .field label{display:block;font-size:13px;font-weight:500;margin-bottom:6px}
+.origin{font:12px var(--mono);background:var(--muted-bg);padding:6px 8px;border-radius:4px;word-break:break-all}
+#gbtn{min-height:44px}
+</style>
+<div class="gate" id="login" hidden><div class="gcard" role="dialog" aria-labelledby="login-h">
+  <h1 id="login-h">ログインしてください</h1>
+  <p class="muted">投稿の生成と保存には、許可されたGoogleアカウントでのログインが必要です。</p>
+  <div id="gbtn"></div>
+  <p class="note err" id="login-err" hidden></p>
+  <div class="row"><button class="btn sm ghost" type="button" id="open-setup">接続設定を開く</button></div>
+</div></div>
+<div class="gate" id="setupv" hidden><form class="gcard" id="setup-form" aria-labelledby="setup-h2">
+  <h1 id="setup-h2">接続設定</h1>
+  <p class="muted">GASのWebアプリURLと、GoogleログインのクライアントIDを入力してください。この端末のブラウザに保存されます（どちらも秘密情報ではありません）。</p>
+  <div class="field"><label for="cf-url">GAS WebアプリURL（/exec で終わるURL）</label><input id="cf-url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/……/exec"></div>
+  <div class="field"><label for="cf-cid">OAuth クライアントID</label><input id="cf-cid" autocomplete="off" placeholder="……apps.googleusercontent.com"></div>
+  <div><span class="lbl">承認済みのJavaScript生成元に登録するURL</span><div class="origin" id="cf-origin"></div></div>
+  <p class="note err" id="cf-err" hidden></p>
+  <div class="row"><button class="btn ghost" type="button" id="cf-cancel">閉じる</button><span class="sp"></span><button class="btn pri" type="submit">保存して再読み込み</button></div>
+</form></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script src="app.js"></script>
+
+</body>
+</html>
