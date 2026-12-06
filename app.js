@@ -21,6 +21,7 @@ const PH=[
   rule:n=>`最初に「■ 全体トーン」として配色3色を#RRGGBB形式（背景色→文字色→強調色の順）で、続けて書体の雰囲気と余白を書く。その後、構成と同じ【…】の見出しごとに指示を書く。画像サイズは${n.format==="reel"?"1080×1920px":"1080×1350px"}。前置きは書かない。`}
 ];
 const FORMAT={carousel:"カルーセル",single:"単体画像",reel:"リール"};
+const ENG={claude:"Claude",gemini:"Gemini"};
 const TONES=["親しみやすく、やさしい","専門的で信頼感がある","エモーショナルで共感重視","ポップで明るい","落ち着いて上品"];
 const ST={locked:["待機中","mut"],empty:["未生成","mut"],generating:["生成中","run"],review:["確認待ち","acc"],approved:["承認済み","ok"],stale:["要再確認","warn"]};
 const CHIPS=["もっと短く","具体例を増やして","語り口をやわらかく","専門性を上げて","ターゲットにもっと寄せて"];
@@ -72,12 +73,13 @@ async function api(action,payload,opt){
 
 
 /* ===================== PCの中継（Claude Code）呼び出し ===================== */
-let bridgeOk=null;
-function setBridge(ok){bridgeOk=ok;const e=$("#bridge-st");e.textContent=ok?"PCのClaude Code 接続中":"PCのClaude Code 未接続";e.className="st "+(ok?"ok":"warn")}
-async function checkBridge(){try{const r=await fetch(CONF.bridgeUrl+"/health",{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(3000)});const j=await r.json();setBridge(!!(j&&j.ok))}catch(e){setBridge(false)}return bridgeOk}
-async function bridge(input,signal){
+let bridgeOk=null,engines={claude:false,gemini:false};
+function setBridge(ok,eng){bridgeOk=ok;if(eng)engines={claude:!!eng.claude,gemini:!!eng.gemini};const e=$("#bridge-st");const names=Object.keys(ENG).filter(k=>engines[k]).map(k=>ENG[k]).join("・");e.textContent=ok?`PC接続中（${names||"CLIなし"}）`:"PC未接続";e.className="st "+(ok?"ok":"warn");renderEngineNote()}
+async function checkBridge(){try{const r=await fetch(CONF.bridgeUrl+"/health",{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(3000)});const j=await r.json();setBridge(!!(j&&j.ok),j&&j.data&&j.data.engines)}catch(e){setBridge(false)}return bridgeOk}
+function renderEngineNote(){const n=$("#eng-note");if(!n||!post)return;const k=post.input.engine;n.className="note";if(bridgeOk&&!engines[k]){n.className="note err";n.textContent=k==="gemini"?"このPCに Antigravity CLI（agy）が見つかりません。READMEの手順でインストールしてください。":"このPCに Claude Code（claude）が見つかりません。READMEの手順でインストールしてください。"}else n.textContent=k==="gemini"?"Google AI Pro の利用枠で、PCの Antigravity CLI が生成します。":"Claude Pro の利用枠で、PCの Claude Code が生成します。"}
+async function bridge(input,signal,engine){
  let res;
- try{res=await fetch(CONF.bridgeUrl+"/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({input}),signal,credentials:"omit",cache:"no-store"})}
+ try{res=await fetch(CONF.bridgeUrl+"/generate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({input,engine}),signal,credentials:"omit",cache:"no-store"})}
  catch(e){if(e&&e.name==="AbortError")throw e;setBridge(false);throw{code:"bridge",message:"PCの中継に接続できません。PCで start-bridge.cmd を起動してから、もう一度お試しください。"}}
  let j=null;try{j=await res.json()}catch(e){}
  setBridge(true);
@@ -89,8 +91,9 @@ let loaded=false,dirty=false,busy=null,ctrl=null,timer=null;
 let summaries=[],settings={prompts:{}},post=null;
 const fb={},openSet=new Set();
 
-function newPost(sample){const p={id:"p-"+now().toString(36)+Math.random().toString(36).slice(2,8),createdAt:now(),updatedAt:now(),input:sample?{...SAMPLE}:{theme:"",account:"",target:"",format:"carousel",slides:"8",tone:TONES[0],notes:""},phases:{},prompts:{}};PH.forEach(f=>p.phases[f.key]={status:"empty",text:"",versions:[]});return p}
-function norm(p){p.input=Object.assign({theme:"",account:"",target:"",format:"carousel",slides:"8",tone:TONES[0],notes:""},p.input||{});p.phases=p.phases||{};
+function defaultEngine(){const e=LS.get("igp-engine");return ENG[e]?e:"claude"}
+function newPost(sample){const p={id:"p-"+now().toString(36)+Math.random().toString(36).slice(2,8),createdAt:now(),updatedAt:now(),input:Object.assign(sample?{...SAMPLE}:{theme:"",account:"",target:"",format:"carousel",slides:"8",tone:TONES[0],notes:""},{engine:defaultEngine()}),phases:{},prompts:{}};PH.forEach(f=>p.phases[f.key]={status:"empty",text:"",versions:[]});return p}
+function norm(p){p.input=Object.assign({theme:"",account:"",target:"",format:"carousel",slides:"8",tone:TONES[0],notes:"",engine:"claude"},p.input||{});if(!ENG[p.input.engine])p.input.engine="claude";p.phases=p.phases||{};
  PH.forEach(f=>{const x=p.phases[f.key]||{};const okS=["empty","review","approved","stale"].includes(x.status);p.phases[f.key]={status:okS?x.status:(x.text?"review":"empty"),text:String(x.text||""),versions:Array.isArray(x.versions)?x.versions:[]}});p.prompts=p.prompts||{};return p}
 
 /* ===================== 保存 ===================== */
@@ -116,7 +119,7 @@ const statusOf=i=>{const s=P(i).status;return s==="empty"&&!unlocked(i)?"locked"
 const activeIdx=()=>PH.findIndex((f,i)=>P(i).status!=="approved");
 const promptOf=k=>post.prompts[k]??settings.prompts?.[k]??PH.find(f=>f.key===k).prompt;
 function markStaleFrom(j){let ch=false;for(let k=j;k<PH.length;k++){const x=P(k);if(x.text&&x.status!=="generating"&&x.status!=="stale"){x.status="stale";ch=true}}return ch}
-function pushVersion(ph,text,src,fbk){const last=ph.versions[ph.versions.length-1];ph.versions.push({n:last?last.n+1:1,text,src,fb:fbk||"",at:now()});if(ph.versions.length>10)ph.versions.shift()}
+function pushVersion(ph,text,src,fbk,engine){const last=ph.versions[ph.versions.length-1];const v={n:last?last.n+1:1,text,src,fb:fbk||"",at:now()};if(engine)v.engine=engine;ph.versions.push(v);if(ph.versions.length>10)ph.versions.shift()}
 function ctx(i){const n=post.input;let s=`## 投稿の条件\nテーマ: ${n.theme}\nアカウント・ジャンル: ${n.account||"指定なし"}\nターゲット: ${n.target||"指定なし"}\n投稿形式: ${FORMAT[n.format]}${n.format==="carousel"?`（${n.slides}枚）`:""}\nトーン: ${n.tone}\n補足: ${n.notes||"なし"}`;
  const prev=PH.slice(0,i).filter(f=>post.phases[f.key].text);if(prev.length){s+="\n\n## 承認済みの前フェーズ";prev.forEach(f=>s+=`\n\n### ${f.name}\n${post.phases[f.key].text}`)}return s}
 const buildPrompt=i=>`${promptOf(PH[i].key)}\n\n## 出力ルール（必ず守る）\n${PH[i].rule(post.input)}\n\n${ctx(i)}`;
@@ -131,9 +134,10 @@ async function generate(i,feedback){
  const prevStatus=ph.status;busy=i;ctrl=new AbortController();ph.status="generating";const t0=now();renderPhases();renderSteps();
  timer=setInterval(()=>{const el=document.getElementById("el-"+f.key);if(el)el.textContent=Math.round((now()-t0)/1000)},1000);
  document.getElementById("ph-"+f.key)?.scrollIntoView({behavior:"smooth",block:"start"});
- try{const r=await bridge(input,ctrl.signal);
+ const engine=post.input.engine;
+ try{const r=await bridge(input,ctrl.signal,engine);
   const text=String(r&&r.text||"").trim();if(!text)throw{code:"empty",message:"空の応答が返りました。もう一度お試しください。"};
-  ph.text=text;pushVersion(ph,text,feedback?"差し戻し":(ph.versions.length?"作り直し":"生成"),feedback);ph.status="review";markStaleFrom(i+1);fb[f.key]="";
+  ph.text=text;pushVersion(ph,text,feedback?"差し戻し":(ph.versions.length?"作り直し":"生成"),feedback,engine);ph.status="review";markStaleFrom(i+1);fb[f.key]="";
   if(r.truncated)toast("出力が長すぎて途中で切れました。差し戻しで「短く」と指示してください。");
  }catch(e){ph.status=prevStatus;
   if(ctrl.signal.aborted)toast("生成を停止しました");
@@ -149,6 +153,7 @@ function restore(i,n){const ph=P(i),v=ph.versions.find(x=>x.n===n);if(!v)return;
 function renderCrumb(){const c=$("#crumb");c.textContent="投稿作成 / ";const b=document.createElement("b");b.textContent=post.input.theme||"無題の投稿";c.append(b)}
 function fillSetup(){const n=post.input;document.querySelectorAll("#setup [data-k]").forEach(el=>{el.value=n[el.dataset.k]??""});
  document.querySelectorAll("#fmt button").forEach(b=>b.setAttribute("aria-checked",String(b.dataset.v===n.format)));
+ document.querySelectorAll("#eng button").forEach(b=>b.setAttribute("aria-checked",String(b.dataset.v===n.engine)));renderEngineNote();
  $("#slides-f").hidden=n.format!=="carousel";$("#sample-note").hidden=!(n.theme===SAMPLE.theme&&!P(0).text);
  const g=$("#gen0");g.textContent=P(0).text?"企画を作り直す":"企画を生成";g.className="btn"+(P(0).text?"":" pri");$("#setup-note").className="note";$("#setup-note").textContent="条件を変えると、生成済みのフェーズは「要再確認」になります。"}
 function showSetupErr(){const n=$("#setup-note");n.textContent="テーマを入力してください。";n.className="note err";$("#in-theme").focus();$("#setup").scrollIntoView({behavior:"smooth",block:"start"})}
@@ -162,13 +167,13 @@ function phaseHTML(f,i){const ph=P(i),s=statusOf(i),a=activeIdx(),isA=i===a,last
  else{
   if(s==="stale")h+=`<div class="banner warn stale-b"><span>前のフェーズか条件が変わりました。この内容は古い可能性があります。</span></div>`;
   h+=`<label class="lbl" for="out-${f.key}">出力 <span class="muted sm">直接編集できます（欄の外に出ると履歴に残ります）</span></label><textarea class="out" id="out-${f.key}" data-out="${i}" rows="${Math.min(22,Math.max(6,ph.text.split("\n").length+1))}" ${s==="generating"?"readonly":""}>${esc(ph.text)}</textarea>`;
-  if(s==="generating")h+=`<div class="row" style="margin-top:10px"><span class="st run">Claudeが書いています… <span class="mono" id="el-${f.key}">0</span>秒</span><span class="sp"></span><button class="btn sm" type="button" data-act="stop">停止</button></div><p class="note">PCのClaude Codeで生成しています。完了まで20〜90秒ほどかかります。</p>`;
+  if(s==="generating")h+=`<div class="row" style="margin-top:10px"><span class="st run">${ENG[post.input.engine]}が書いています… <span class="mono" id="el-${f.key}">0</span>秒</span><span class="sp"></span><button class="btn sm" type="button" data-act="stop">停止</button></div><p class="note">PCの${post.input.engine==="gemini"?"Antigravity CLI":"Claude Code"}で生成しています。完了まで20〜90秒ほどかかります。</p>`;
   else{
    h+=`<div class="fbbox"><label class="lbl" for="fb-${f.key}">差し戻し指示</label><div class="chips">${CHIPS.map(c=>`<button type="button" class="chip" data-chip="${esc(c)}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
    <textarea id="fb-${f.key}" data-fb="${i}" placeholder="例：フック案をもっと意外性のある切り口にしてください。数字を入れてください。">${esc(fb[f.key]||"")}</textarea><p class="note err" id="fbn-${f.key}" hidden>差し戻し指示を入力してください。</p>
    <div class="row"><button class="btn ghost" type="button" data-act="redo" data-i="${i}"${unlocked(i)?"":" disabled"}>指示なしで作り直す</button><span class="sp"></span><button class="btn" type="button" data-act="back" data-i="${i}"${ph.text.trim()&&unlocked(i)?"":" disabled"}>差し戻して再生成</button>${s==="approved"?`<span class="st ok">承認済み</span>`:`<button class="btn ${isA?"pri":""}" type="button" data-act="approve" data-i="${i}"${unlocked(i)?"":" disabled"}>${s==="stale"?"このまま承認":"承認して次へ"}</button>`}</div>
    ${unlocked(i)?"":`<p class="note">前のフェーズが未承認のため、生成と承認はできません。</p>`}</div>`}
-  if(ph.versions.length){const k="h:"+f.key;h+=`<details class="more" data-open="${k}"${openSet.has(k)?" open":""}><summary>変更履歴（${ph.versions.length}）</summary><ol class="hl">${ph.versions.slice().reverse().map((v,j)=>`<li><div class="hv"><span class="mono">v${esc(v.n)}</span><span class="badge ${v.src==="差し戻し"?"fbk":""}">${esc(v.src)}</span><span class="mono muted">${fmt(v.at)}</span><span class="sp"></span>${j===0?`<span class="muted sm">現在の版</span>`:`<button class="btn sm ghost" type="button" data-act="restore" data-i="${i}" data-n="${Number(v.n)}"${busy!==null?" disabled":""}>この版に戻す</button>`}</div>${v.fb?`<p class="hfb">差し戻し指示：${esc(v.fb)}</p>`:""}<details><summary>内容を表示</summary><pre>${esc(v.text)}</pre></details></li>`).join("")}</ol></details>`}}
+  if(ph.versions.length){const k="h:"+f.key;h+=`<details class="more" data-open="${k}"${openSet.has(k)?" open":""}><summary>変更履歴（${ph.versions.length}）</summary><ol class="hl">${ph.versions.slice().reverse().map((v,j)=>`<li><div class="hv"><span class="mono">v${esc(v.n)}</span><span class="badge ${v.src==="差し戻し"?"fbk":""}">${esc(v.src)}</span>${ENG[v.engine]?`<span class="pill">${ENG[v.engine]}</span>`:""}<span class="mono muted">${fmt(v.at)}</span><span class="sp"></span>${j===0?`<span class="muted sm">現在の版</span>`:`<button class="btn sm ghost" type="button" data-act="restore" data-i="${i}" data-n="${Number(v.n)}"${busy!==null?" disabled":""}>この版に戻す</button>`}</div>${v.fb?`<p class="hfb">差し戻し指示：${esc(v.fb)}</p>`:""}<details><summary>内容を表示</summary><pre>${esc(v.text)}</pre></details></li>`).join("")}</ol></details>`}}
  const k="p:"+f.key,custom=post.prompts[f.key]!=null;
  h+=`<details class="more" data-open="${k}"${openSet.has(k)?" open":""}><summary>このフェーズのプロンプト${custom?"（この投稿用に編集済み）":""}</summary><label class="lbl" for="pr-${f.key}" style="margin-top:8px">指示文</label><textarea class="prt" id="pr-${f.key}" data-pr="${f.key}" rows="8">${esc(promptOf(f.key))}</textarea><p class="rule">固定の出力ルール（プレビュー表示のため自動で付きます）：\n${esc(f.rule(post.input))}</p><div class="row"><button class="btn sm ghost" type="button" data-act="prdef" data-k="${f.key}">初期値に戻す</button><span class="sp"></span><button class="btn sm" type="button" data-act="prsave" data-k="${f.key}">次回以降の既定にする</button></div></details>`;
  return h+`</div></section>`}
@@ -214,6 +219,9 @@ document.querySelectorAll("#setup [data-k]").forEach(el=>el.addEventListener("in
 function setFormat(v){if(post.input.format===v)return;post.input.format=v;markStaleFrom(0);fillSetup();renderPhases();renderSteps();renderPreview();touch()}
 $("#fmt").addEventListener("click",e=>{const b=e.target.closest("button");if(b)setFormat(b.dataset.v)});
 $("#fmt").addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight"].includes(e.key))return;const v=["carousel","single","reel"],i=v.indexOf(post.input.format),n=v[(i+(e.key==="ArrowRight"?1:2))%3];setFormat(n);$(`#fmt [data-v=${n}]`).focus()});
+function setEngine(v){if(!ENG[v]||post.input.engine===v)return;post.input.engine=v;LS.set("igp-engine",v);fillSetup();renderPhases();touch()}
+$("#eng").addEventListener("click",e=>{const b=e.target.closest("button");if(b)setEngine(b.dataset.v)});
+$("#eng").addEventListener("keydown",e=>{if(!["ArrowLeft","ArrowRight"].includes(e.key))return;const n=post.input.engine==="claude"?"gemini":"claude";setEngine(n);$(`#eng [data-v=${n}]`).focus()});
 $("#gen0").addEventListener("click",()=>{if(!post.input.theme.trim())return showSetupErr();generate(0)});
 $("#steps").addEventListener("click",e=>{const b=e.target.closest("[data-go]");if(b)document.getElementById("ph-"+b.dataset.go)?.scrollIntoView({behavior:"smooth",block:"start"})});
 

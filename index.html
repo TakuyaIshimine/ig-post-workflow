@@ -53,7 +53,7 @@ input,select,textarea{font:14px/1.6 var(--sans);color:var(--text);background:var
 <div class="main">
 <header class="hd">
   <div class="crumb" id="crumb">投稿作成 / <b>無題の投稿</b></div>
-  <button type="button" class="st mut stb" id="bridge-st" title="PCの中継の状態">PCのClaude Code 確認中</button>
+  <button type="button" class="st mut stb" id="bridge-st" title="PCの中継の状態">PC 確認中</button>
   <span class="muted sm mono" id="me"></span><button class="btn sm ghost" id="logout" type="button" hidden>ログアウト</button>
   <span class="st mut" id="save-st">未保存</span>
   <button class="btn sm" id="new-btn" type="button">新規投稿</button>
@@ -65,7 +65,7 @@ input,select,textarea{font:14px/1.6 var(--sans);color:var(--text);background:var
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 24px}.full{grid-column:1/-1}
 .field label,.lbl{display:block;font-size:13px;font-weight:500;margin-bottom:6px}.req{color:var(--danger);margin-left:2px}
 .note{font-size:12px;color:var(--muted);margin-top:6px}.note.err{color:var(--danger)}
-.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--muted-bg);padding:3px;border-radius:6px;gap:3px}.seg button{height:30px;border:0;border-radius:4px;background:transparent;color:var(--muted);font:13px var(--sans);cursor:pointer}.seg button[aria-checked=true]{background:var(--surface);color:var(--text);font-weight:700;box-shadow:0 1px 2px rgba(27,42,71,.12)}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--muted-bg);padding:3px;border-radius:6px;gap:3px}.seg.seg2{grid-template-columns:repeat(2,minmax(0,1fr))}.seg button{height:30px;border:0;border-radius:4px;background:transparent;color:var(--muted);font:13px var(--sans);cursor:pointer}.seg button[aria-checked=true]{background:var(--surface);color:var(--text);font-weight:700;box-shadow:0 1px 2px rgba(27,42,71,.12)}
 .cf{display:flex;align-items:center;gap:12px;padding:0 20px 18px}.cf .note{flex:1;margin:0}
 @media(max-width:1080px){.ed{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.grid2{grid-template-columns:minmax(0,1fr)}}
@@ -83,6 +83,7 @@ input,select,textarea{font:14px/1.6 var(--sans);color:var(--text);background:var
         <div class="field"><span class="lbl" id="fmt-l">投稿形式</span><div class="seg" role="radiogroup" aria-labelledby="fmt-l" id="fmt"><button type="button" role="radio" data-v="carousel">カルーセル</button><button type="button" role="radio" data-v="single">単体画像</button><button type="button" role="radio" data-v="reel">リール</button></div></div>
         <div class="field" id="slides-f"><label for="in-slides">枚数（カルーセル）</label><select id="in-slides" data-k="slides"><option>5</option><option>6</option><option>7</option><option selected>8</option><option>9</option><option>10</option></select></div>
         <div class="field"><label for="in-tone">トーン</label><select id="in-tone" data-k="tone"></select></div>
+        <div class="field"><span class="lbl" id="eng-l">生成エンジン</span><div class="seg seg2" role="radiogroup" aria-labelledby="eng-l" id="eng"><button type="button" role="radio" data-v="claude">Claude</button><button type="button" role="radio" data-v="gemini">Gemini</button></div><p class="note" id="eng-note"></p></div>
         <div class="field full"><label for="in-notes">補足（避けたい表現・独自ハッシュタグ・参考投稿など）</label><textarea id="in-notes" data-k="notes" rows="2" placeholder="例：断定的な表現は避ける。独自タグ #ココロラボ を入れる"></textarea></div>
       </div>
       <div class="cf"><p class="note" id="setup-note">条件を変えると、生成済みのフェーズは「要再確認」になります。</p><button class="btn pri" id="gen0" type="button">企画を生成</button></div>
@@ -212,10 +213,10 @@ table{width:100%;border-collapse:collapse}th{font-size:12px;font-weight:500;colo
   <div class="row"><button class="btn ghost" type="button" id="cf-cancel">閉じる</button><span class="sp"></span><button class="btn pri" type="submit">保存して再読み込み</button></div>
 </form></div>
 <div class="gate" id="bridgev" hidden><div class="gcard" role="dialog" aria-labelledby="bv-h">
-  <h1 id="bv-h">PCのClaude Codeで生成します</h1>
-  <p class="muted">文章の生成は、このPCにインストールした Claude Code（Proプランでログイン）で行います。サブスクの利用枠の中で動き、API料金はかかりません。</p>
+  <h1 id="bv-h">PCのCLIで生成します</h1>
+  <p class="muted">文章の生成は、このPCの Claude Code（Claude Pro）または Antigravity CLI（Google AI Pro）で行います。どちらもサブスクの利用枠の中で動き、API料金はかかりません。</p>
   <ol class="steps-ol">
-    <li>初回のみ：Node.js と Claude Code をインストールし、コマンドプロンプトで <code>claude</code> を起動して <code>/login</code> でProプランのアカウントにログイン</li>
+    <li>初回のみ：Node.js をインストール。Claudeを使うなら Claude Code を入れて <code>claude</code> → <code>/login</code>、Geminiを使うなら Antigravity CLI を入れて <code>agy</code> を起動し、Googleアカウントでログイン</li>
     <li>リポジトリの <code>bridge\start-bridge.cmd</code> をダブルクリックして中継を起動（黒いウィンドウは開いたままにします）</li>
     <li>ブラウザに「ローカルネットワークへのアクセス」の許可を求められたら許可</li>
   </ol>
