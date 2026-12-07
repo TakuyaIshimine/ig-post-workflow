@@ -124,28 +124,43 @@ function ctx(i){const n=post.input;let s=`## 投稿の条件\nテーマ: ${n.the
  const prev=PH.slice(0,i).filter(f=>post.phases[f.key].text);if(prev.length){s+="\n\n## 承認済みの前フェーズ";prev.forEach(f=>s+=`\n\n### ${f.name}\n${post.phases[f.key].text}`)}return s}
 const buildPrompt=i=>`${promptOf(PH[i].key)}\n\n## 出力ルール（必ず守る）\n${PH[i].rule(post.input)}\n\n${ctx(i)}`;
 
-async function generate(i,feedback){
+async function generate(i,feedback,auto){
  const f=PH[i],ph=P(i);
- if(busy!==null){toast(`「${PH[busy].name}」を生成中です。終わってからお試しください。`);return}
- if(!post.input.theme.trim()){showSetupErr();return}
- if(!unlocked(i)){toast("前のフェーズを承認してから生成してください");return}
+ if(busy!==null){toast(`「${PH[busy].name}」を生成中です。終わってからお試しください。`);return false}
+ if(!post.input.theme.trim()){showSetupErr();return false}
+ if(!unlocked(i)){toast("前のフェーズを承認してから生成してください");return false}
  const base=buildPrompt(i);
  const input=feedback?[{role:"user",content:base},{role:"assistant",content:ph.text},{role:"user",content:`差し戻し：次の指示に沿って修正し、修正後の全文を同じ出力ルールで出してください。修正点の説明は不要です。\n\n${feedback}`}]:base;
  const prevStatus=ph.status;busy=i;ctrl=new AbortController();ph.status="generating";const t0=now();renderPhases();renderSteps();
  timer=setInterval(()=>{const el=document.getElementById("el-"+f.key);if(el)el.textContent=Math.round((now()-t0)/1000)},1000);
  document.getElementById("ph-"+f.key)?.scrollIntoView({behavior:"smooth",block:"start"});
- const engine=post.input.engine;
+ const engine=post.input.engine;let ok=false;
  try{const r=await bridge(input,ctrl.signal,engine);
   const text=String(r&&r.text||"").trim();if(!text)throw{code:"empty",message:"空の応答が返りました。もう一度お試しください。"};
-  ph.text=text;pushVersion(ph,text,feedback?"差し戻し":(ph.versions.length?"作り直し":"生成"),feedback,engine);ph.status="review";markStaleFrom(i+1);fb[f.key]="";
+  ph.text=text;pushVersion(ph,text,auto?"自動作成":feedback?"差し戻し":(ph.versions.length?"作り直し":"生成"),feedback,engine);ph.status=auto?"approved":"review";markStaleFrom(i+1);fb[f.key]="";ok=true;
   if(r.truncated)toast("出力が長すぎて途中で切れました。差し戻しで「短く」と指示してください。");
  }catch(e){ph.status=prevStatus;
   if(ctrl.signal.aborted)toast("生成を停止しました");
   else toast(e&&e.message?e.message:"生成に失敗しました。もう一度お試しください。")}
- clearInterval(timer);busy=null;ctrl=null;renderPhases();renderSteps();renderPreview();touch()}
+ clearInterval(timer);busy=null;ctrl=null;renderPhases();renderSteps();renderPreview();touch();return ok}
 
-function approve(i){const ph=P(i);if(!ph.text.trim()){toast("出力が空のため承認できません");return}ph.status="approved";touch();renderPhases();renderSteps();
- const nx=i+1;if(nx<PH.length){if(!P(nx).text)generate(nx);else document.getElementById("ph-"+PH[nx].key)?.scrollIntoView({behavior:"smooth",block:"start"})}}
+/* 承認すると、それ以降の未作成・要再確認のフェーズを順に自動作成して承認する */
+const needsAfter=i=>PH.some((f,k)=>k>i&&P(k).status!=="approved");
+let chain=null;
+async function runChain(from){
+ chain={stop:false,from,cur:from};let done=true;
+ for(let k=from;k<PH.length;k++){
+  if(chain.stop){done=false;break}
+  if(P(k).status==="approved")continue;
+  chain.cur=k;
+  const ok=await generate(k,"",true);
+  if(!ok){done=false;toast(`「${PH[k].name}」で止まりました。このフェーズから続きを操作してください。`);break}
+ }
+ chain=null;renderPhases();renderSteps();
+ if(done){toast("すべての工程が完了しました。各フェーズで個別に修正できます。");document.getElementById("ph-"+PH[0].key)?.scrollIntoView({behavior:"smooth",block:"start"})}}
+function approve(i,cascade){const ph=P(i);if(!ph.text.trim()){toast("出力が空のため承認できません");return}if(busy!==null)return toast("生成中です。終わってからお試しください。");ph.status="approved";touch();renderPhases();renderSteps();
+ if(cascade!==false&&needsAfter(i))runChain(i+1);
+ else{const nx=PH.findIndex((f,k)=>k>i&&P(k).status!=="approved");if(nx>0)document.getElementById("ph-"+PH[nx].key)?.scrollIntoView({behavior:"smooth",block:"start"})}}
 function manualEdit(i,val){const ph=P(i);if(val===ph.text)return;ph.text=val;pushVersion(ph,val,"手動編集");ph.status=val.trim()?"review":"empty";markStaleFrom(i+1);touch();renderPhases();renderSteps();renderPreview()}
 function restore(i,n){const ph=P(i),v=ph.versions.find(x=>x.n===n);if(!v)return;ph.text=v.text;pushVersion(ph,v.text,`v${n}に戻す`);ph.status="review";markStaleFrom(i+1);touch();renderPhases();renderSteps();renderPreview();toast(`v${n}の内容に戻しました`)}
 
@@ -159,6 +174,9 @@ function fillSetup(){const n=post.input;document.querySelectorAll("#setup [data-
 function showSetupErr(){const n=$("#setup-note");n.textContent="テーマを入力してください。";n.className="note err";$("#in-theme").focus();$("#setup").scrollIntoView({behavior:"smooth",block:"start"})}
 function renderSteps(){const a=activeIdx();$("#steps").innerHTML=PH.map((f,i)=>{const s=statusOf(i);const cls=s==="approved"?"done":s==="stale"?"stale":i===a?"cur":"";
  return `<button type="button" class="${cls}" data-go="${f.key}"><span class="n">${s==="approved"?"✓":i+1}</span><span class="t">${esc(f.name)}<small>${ST[s][0]}</small></span></button>`}).join("")}
+function approveBtns(i,s,isA){const dis=unlocked(i)?"":" disabled",down=needsAfter(i);
+ const label=down?(i===0?"承認して全工程を作成":"承認して以降を自動更新"):(s==="stale"?"このまま承認":"承認");
+ return (down&&i>0?`<button class="btn ghost" type="button" data-act="approve1" data-i="${i}"${dis}>この段だけ承認</button>`:"")+`<button class="btn ${isA?"pri":""}" type="button" data-act="approve" data-i="${i}"${dis}>${label}</button>`}
 function phaseHTML(f,i){const ph=P(i),s=statusOf(i),a=activeIdx(),isA=i===a,last=ph.versions[ph.versions.length-1];
  let h=`<section class="card ph s-${s}" id="ph-${f.key}" aria-labelledby="h-${f.key}"><div class="ch"><span class="num">${pad(i+1)}</span><h2 id="h-${f.key}">${esc(f.name)}</h2><span class="desc">${esc(f.desc)}</span><span class="st ${ST[s][1]}">${ST[s][0]}</span>${last&&ph.text?`<span class="pill">v${last.n}</span>`:""}</div><div class="cb">`;
  if(s==="locked")h+=`<div class="empty">前のフェーズ「${esc(PH[i-1].name)}」を承認すると生成できます。<button class="btn sm ghost" type="button" data-act="manual" data-i="${i}">手入力で始める</button></div>`;
@@ -171,13 +189,15 @@ function phaseHTML(f,i){const ph=P(i),s=statusOf(i),a=activeIdx(),isA=i===a,last
   else{
    h+=`<div class="fbbox"><label class="lbl" for="fb-${f.key}">差し戻し指示</label><div class="chips">${CHIPS.map(c=>`<button type="button" class="chip" data-chip="${esc(c)}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
    <textarea id="fb-${f.key}" data-fb="${i}" placeholder="例：フック案をもっと意外性のある切り口にしてください。数字を入れてください。">${esc(fb[f.key]||"")}</textarea><p class="note err" id="fbn-${f.key}" hidden>差し戻し指示を入力してください。</p>
-   <div class="row"><button class="btn ghost" type="button" data-act="redo" data-i="${i}"${unlocked(i)?"":" disabled"}>指示なしで作り直す</button><span class="sp"></span><button class="btn" type="button" data-act="back" data-i="${i}"${ph.text.trim()&&unlocked(i)?"":" disabled"}>差し戻して再生成</button>${s==="approved"?`<span class="st ok">承認済み</span>`:`<button class="btn ${isA?"pri":""}" type="button" data-act="approve" data-i="${i}"${unlocked(i)?"":" disabled"}>${s==="stale"?"このまま承認":"承認して次へ"}</button>`}</div>
-   ${unlocked(i)?"":`<p class="note">前のフェーズが未承認のため、生成と承認はできません。</p>`}</div>`}
+   <div class="row"><button class="btn ghost" type="button" data-act="redo" data-i="${i}"${unlocked(i)?"":" disabled"}>指示なしで作り直す</button><span class="sp"></span><button class="btn" type="button" data-act="back" data-i="${i}"${ph.text.trim()&&unlocked(i)?"":" disabled"}>差し戻して再生成</button>${s==="approved"?`<span class="st ok">承認済み</span>`:approveBtns(i,s,isA)}</div>
+   ${unlocked(i)?(s!=="approved"&&needsAfter(i)?`<p class="note">${i===0?"承認すると、構成からの残りの工程を自動で作成・承認します。完成後に各フェーズで個別に修正できます。":"承認すると、以降の未作成・要再確認のフェーズを自動で作り直して承認します。以降をそのまま残したい場合は「この段だけ承認」を押してください。"}</p>`:""):`<p class="note">前のフェーズが未承認のため、生成と承認はできません。</p>`}</div>`}
   if(ph.versions.length){const k="h:"+f.key;h+=`<details class="more" data-open="${k}"${openSet.has(k)?" open":""}><summary>変更履歴（${ph.versions.length}）</summary><ol class="hl">${ph.versions.slice().reverse().map((v,j)=>`<li><div class="hv"><span class="mono">v${esc(v.n)}</span><span class="badge ${v.src==="差し戻し"?"fbk":""}">${esc(v.src)}</span>${ENG[v.engine]?`<span class="pill">${ENG[v.engine]}</span>`:""}<span class="mono muted">${fmt(v.at)}</span><span class="sp"></span>${j===0?`<span class="muted sm">現在の版</span>`:`<button class="btn sm ghost" type="button" data-act="restore" data-i="${i}" data-n="${Number(v.n)}"${busy!==null?" disabled":""}>この版に戻す</button>`}</div>${v.fb?`<p class="hfb">差し戻し指示：${esc(v.fb)}</p>`:""}<details><summary>内容を表示</summary><pre>${esc(v.text)}</pre></details></li>`).join("")}</ol></details>`}}
  const k="p:"+f.key,custom=post.prompts[f.key]!=null;
  h+=`<details class="more" data-open="${k}"${openSet.has(k)?" open":""}><summary>このフェーズのプロンプト${custom?"（この投稿用に編集済み）":""}</summary><label class="lbl" for="pr-${f.key}" style="margin-top:8px">指示文</label><textarea class="prt" id="pr-${f.key}" data-pr="${f.key}" rows="8">${esc(promptOf(f.key))}</textarea><p class="rule">固定の出力ルール（プレビュー表示のため自動で付きます）：\n${esc(f.rule(post.input))}</p><div class="row"><button class="btn sm ghost" type="button" data-act="prdef" data-k="${f.key}">初期値に戻す</button><span class="sp"></span><button class="btn sm" type="button" data-act="prsave" data-k="${f.key}">次回以降の既定にする</button></div></details>`;
  return h+`</div></section>`}
-function renderPhases(){const all=PH.every((f,i)=>P(i).status==="approved");$("#phases").innerHTML=PH.map(phaseHTML).join("")+(all?`<div class="done-b">すべてのフェーズを承認しました。右のプレビュー下のボタンからコピーできます。</div>`:"");
+function renderPhases(){const all=PH.every((f,i)=>P(i).status==="approved");
+ const cb=chain?`<div class="banner chain-b"><span>残りの工程を自動で作成しています（${chain.cur-chain.from+1}/${PH.length-chain.from}：${esc(PH[chain.cur].name)}）</span><span class="sp"></span><button class="btn sm" type="button" data-act="stopall">ここで止める</button></div>`:"";
+ $("#phases").innerHTML=cb+PH.map(phaseHTML).join("")+(all?`<div class="done-b">すべての工程が完了しました。右のプレビュー下のボタンからコピーできます。修正したいフェーズは、そのフェーズで差し戻すか直接編集してください。</div>`:"");
  $("#copy-cap").className="btn"+(all?" pri":"");$("#gen0").disabled=busy!==null}
 
 function slidesOf(){const t=P(1).text;if(!t)return[];const parts=t.split(/【([^】\n]{1,12})】/),out=[],reel=post.input.format==="reel";
@@ -231,6 +251,8 @@ ph$.addEventListener("click",e=>{const chip=e.target.closest("[data-chip]");if(c
  if(act==="gen"||act==="redo")generate(i);
  else if(act==="manual"){const ph=P(i);ph.status="review";ph.text="";renderPhases();renderSteps();document.getElementById("out-"+PH[i].key)?.focus()}
  else if(act==="stop")ctrl&&ctrl.abort();
+ else if(act==="stopall"){if(chain)chain.stop=true;ctrl&&ctrl.abort()}
+ else if(act==="approve1")approve(i,false);
  else if(act==="back"){const k=PH[i].key,ta=document.getElementById("fb-"+k),v=ta.value.trim();if(!v){ta.classList.add("bad");document.getElementById("fbn-"+k).hidden=false;ta.focus();return}generate(i,v)}
  else if(act==="approve")approve(i);
  else if(act==="restore")restore(i,+b.dataset.n);
